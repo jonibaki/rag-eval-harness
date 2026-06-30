@@ -16,7 +16,7 @@ class NaiveRetriever:
     def retrieve(self, query: str, k: int = None) -> list[Chunk]:
         k = k or settings.top_k
         with connect() as conn:
-            qvec = embed_texts([query])[0]
+            qvec = embed_texts([query], input_type="query")[0]
             return vector_search(conn, qvec, k)
 
 
