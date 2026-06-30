@@ -1,0 +1,5 @@
+{"id": "q001", "question": "How does Natipost generate captions for a post?", "reference_answer": "It calls the Claude API with the source content and a target language to produce the caption.", "answerable": true, "gold_source": "docs/captions.md", "gold_section": "Caption generation"}
+{"id": "q002", "question": "Which billing providers does Natipost integrate?", "reference_answer": "Stripe and SSLCommerz.", "answerable": true, "gold_source": "docs/billing.md", "gold_section": "Providers"}
+{"id": "q003", "question": "What process manager runs the backend services?", "reference_answer": "PM2.", "answerable": true, "gold_source": "docs/deployment.md", "gold_section": "Process management"}
+{"id": "q050", "question": "What is Natipost's average revenue per user in 2025?", "reference_answer": null, "answerable": false, "gold_source": null, "gold_section": null}
+{"id": "q051", "question": "Which AWS region is the production database in?", "reference_answer": null, "answerable": false, "gold_source": null, "gold_section": null}
