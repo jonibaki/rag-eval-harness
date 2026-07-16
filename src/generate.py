@@ -5,6 +5,7 @@ The refusal behaviour is tested directly by the unanswerable golden-set question
 from __future__ import annotations
 from dataclasses import dataclass
 import json
+import re
 from anthropic import Anthropic
 from .store import Chunk
 from .config import settings
@@ -34,9 +35,43 @@ def _format_context(chunks: list[Chunk]) -> str:
                        for c in chunks)
 
 
+# Matches a leading/trailing markdown code fence, e.g. ```json ... ``` . Even when
+# the system prompt says "no markdown", models sometimes wrap JSON in a fence — you
+# cannot assume format instructions are followed 100% of the time, so we parse
+# defensively rather than trust the model. This is a core "LLM output is not an API
+# response" lesson: treat the text as untrusted and extract what we need.
+_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+def _parse_answer(raw: str) -> dict:
+    """Best-effort extraction of the {answer, citations, grounded} JSON from the
+    model's text. Tries, in order: (1) the raw string, (2) the string with a
+    surrounding code fence stripped, (3) the first {...} object found anywhere in the
+    text. Raises ValueError only if none of those yield valid JSON.
+    """
+    candidates = [raw.strip(), _FENCE.sub("", raw.strip())]
+    # Last resort: grab the outermost brace-delimited span. Non-greedy would stop at
+    # the first "}", so we use greedy .*? ... actually we want the widest object, so
+    # match from the first "{" to the last "}".
+    brace = re.search(r"\{.*\}", raw, re.DOTALL)
+    if brace:
+        candidates.append(brace.group(0))
+
+    for cand in candidates:
+        try:
+            return json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+    raise ValueError(f"Could not parse JSON from model output: {raw!r}")
+
+
 def answer(query: str, chunks: list[Chunk]) -> Answer:
-    """Single generation call. TODO(W1): wire up, parse JSON defensively (strip any
-    stray fences), and surface token usage from the API response for cost tracking."""
+    """Ask Claude to answer the query using ONLY the retrieved chunks.
+
+    Returns an Answer with the parsed fields plus token usage (which feeds the
+    $/query cost metric later). Parsing is defensive — see _parse_answer — because
+    the "JSON" the model returns is just text that usually looks like JSON.
+    """
     msg = _client.messages.create(
         model=settings.anthropic_model,
         max_tokens=1000,
@@ -46,12 +81,21 @@ def answer(query: str, chunks: list[Chunk]) -> Answer:
             "content": f"Context:\n{_format_context(chunks)}\n\nQuestion: {query}",
         }],
     )
+    # The SDK returns a list of content blocks; concatenate the text ones. (A
+    # well-behaved response here is a single text block, but joining is safe.)
     raw = "".join(b.text for b in msg.content if b.type == "text")
-    data = json.loads(raw)  # TODO: harden parsing
+    data = _parse_answer(raw)
+
+    # Coerce defensively: a missing/malformed field should degrade gracefully, not
+    # crash the endpoint. In particular an unparseable "grounded" defaults to False
+    # (safer to treat an unclear answer as a refusal than as a confident answer), and
+    # citations are normalised to a list of ints.
+    raw_citations = data.get("citations") or []
+    citations = [int(c) for c in raw_citations if str(c).lstrip("-").isdigit()]
     return Answer(
-        answer=data["answer"],
-        citations=data.get("citations", []),
-        grounded=data.get("grounded", False),
+        answer=str(data.get("answer", "")).strip(),
+        citations=citations,
+        grounded=bool(data.get("grounded", False)),
         usage={"input_tokens": msg.usage.input_tokens,
                "output_tokens": msg.usage.output_tokens},
     )
